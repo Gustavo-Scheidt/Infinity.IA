@@ -4,7 +4,7 @@ set "ROOT=%~dp0"
 title Infinity AI - Inicializador
 
 echo ============================================
-echo             INFINITY AI
+echo             INFINITY AI                    
 echo ============================================
 echo.
 

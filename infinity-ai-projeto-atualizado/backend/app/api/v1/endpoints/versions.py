@@ -95,8 +95,8 @@ def export_version(version_id: int, db: Session = Depends(get_db)):
     runs = list(db.scalars(
         select(ValidationRun)
         .where(ValidationRun.version_id == v.id)
-        .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
-    ))
+        .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())))
+    
     if not runs or runs[0].status != "passed" or runs[0].approval_digest != approval_digest(approved):
         raise HTTPException(409, "Execute e aprove a validação após a última alteração nas aprovações antes de exportar.")
     with tempfile.TemporaryDirectory() as tmp:

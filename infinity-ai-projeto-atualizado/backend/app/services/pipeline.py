@@ -52,85 +52,166 @@ def _run(db: Session, version_id: int, zip_path: Path) -> None:
 
     prev = db.scalar(
         select(Version)
-        .where(Version.project_id == version.project_id, Version.number < version.number,
-               Version.status == "ready")
+        .where(
+            Version.project_id == version.project_id,
+            Version.number < version.number,
+            Version.status == "ready",
+        )
         .order_by(Version.number.desc())
     )
     prev_hashes: dict[str, str] = {}
     prev_rejected: set[str] = set()
     if prev:
         prev_hashes = {f.path: f.sha256 for f in prev.files}
-        prev_rejected = set(db.scalars(
-            select(Suggestion.fingerprint).where(
-                Suggestion.version_id == prev.id, Suggestion.status == "rejected")
-        ))
+        prev_rejected = set(
+            db.scalars(
+                select(Suggestion.fingerprint).where(
+                    Suggestion.version_id == prev.id,
+                    Suggestion.status == "rejected",
+                )
+            )
+        )
+
     diff = compute_diff(prev_hashes, {f.path: f.sha256 for f in files})
     for f in files:
-        db.add(FileRecord(version_id=version.id, path=f.path, sha256=f.sha256, size=f.size,
-                          language=f.language, change=diff["changes"][f.path]))
+        db.add(
+            FileRecord(
+                version_id=version.id,
+                path=f.path,
+                sha256=f.sha256,
+                size=f.size,
+                language=f.language,
+                change=diff["changes"][f.path],
+            )
+        )
+
     version.stats = diff["stats"]
     version.status = "analyzing"
     db.commit()
 
     provider = get_provider()
-    to_check = [f for f in files if diff["changes"][f.path] != "unchanged" and f.language in CODE_LANGS]
+
+    ai_failures = 0
+    ai_error: str | None = None
+    if provider.last_error:
+        ai_failures += 1
+        ai_error = provider.last_error
+
+    to_check = [
+        f
+        for f in files
+        if diff["changes"][f.path] != "unchanged" and f.language in CODE_LANGS
+    ]
     ai_budget = settings.AI_MAX_FILES_PER_VERSION
     suggestion_total = 0
     tip_total = 0
     overview_files: list[dict[str, str]] = []
-    ai_failures = 0
-    ai_error: str | None = None
+
     for f in to_check:
         if f.size > settings.MAX_ANALYZE_FILE_KB * 1024:
             continue
+
         content = read_text(dest / f.path)
         if content is None:
             continue
+
         found = static_analyzer.analyze(f.path, f.language, content)
-        overview_files.append({
-            "path": f.path,
-            "language": f.language,
-            "content": content,
-            "static_findings": "; ".join(item.title for item in found),
-        })
+        overview_files.append(
+            {
+                "path": f.path,
+                "language": f.language,
+                "content": content,
+                "static_findings": "; ".join(item.title for item in found),
+            }
+        )
+
         rows = [
-            dict(source="static", rule=x.rule, category=x.category, severity=x.severity, title=x.title,
-                 explanation=x.explanation, line_start=x.line_start, line_end=x.line_end,
-                 original=x.original, replacement=x.replacement)
+            dict(
+                source="static",
+                rule=x.rule,
+                category=x.category,
+                severity=x.severity,
+                title=x.title,
+                explanation=x.explanation,
+                line_start=x.line_start,
+                line_end=x.line_end,
+                original=x.original,
+                replacement=x.replacement,
+            )
             for x in found
         ]
+
         if ai_budget > 0:
             ai_budget -= 1
             provider.last_error = None
-            ai_items = provider.review_file(f.path, f.language, content, [x.title for x in found])
+            ai_items = provider.review_file(
+                f.path,
+                f.language,
+                content,
+                [x.title for x in found],
+            )
             if provider.last_error:
                 ai_failures += 1
                 ai_error = ai_error or provider.last_error
+
             for a in ai_items:
                 # Dicas são consultivas; patches só entram quando o trecho é exato e único.
                 orig, repl = a.original, a.replacement
                 if a.kind != "fix" or orig is None or content.count(orig) != 1:
                     orig = repl = None
-                rows.append(dict(source="tip" if a.kind != "fix" else "ai",
-                                 rule=f"ai-tip-{a.kind}" if a.kind != "fix" else "ai-review",
-                                 category=a.category,
-                                 severity=a.severity, title=a.title, explanation=a.explanation,
-                                 line_start=max(1, min(a.line_start, len(content.splitlines()) or 1)),
-                                 line_end=max(1, min(max(a.line_end, a.line_start), len(content.splitlines()) or 1)),
-                                 original=orig, replacement=repl))
+
+                rows.append(
+                    dict(
+                        source="tip" if a.kind != "fix" else "ai",
+                        rule=f"ai-tip-{a.kind}" if a.kind != "fix" else "ai-review",
+                        category=a.category,
+                        severity=a.severity,
+                        title=a.title,
+                        explanation=a.explanation,
+                        line_start=max(
+                            1, min(a.line_start, len(content.splitlines()) or 1)
+                        ),
+                        line_end=max(
+                            1,
+                            min(
+                                max(a.line_end, a.line_start),
+                                len(content.splitlines()) or 1,
+                            ),
+                        ),
+                        original=orig,
+                        replacement=repl,
+                    )
+                )
+
         seen: set[str] = set()
         for r in rows:
-            fp = fingerprint(f.path, r["rule"], r["original"], r["title"] + str(r["line_start"]))
+            fp = fingerprint(
+                f.path,
+                r["rule"],
+                r["original"],
+                r["title"] + str(r["line_start"]),
+            )
             if fp in seen:
                 continue
+
             seen.add(fp)
             status = "rejected" if fp in prev_rejected else "pending"
-            db.add(Suggestion(version_id=version.id, file_path=f.path, source_hash=f.sha256,
-                              fingerprint=fp, status=status, **r))
+            db.add(
+                Suggestion(
+                    version_id=version.id,
+                    file_path=f.path,
+                    source_hash=f.sha256,
+                    fingerprint=fp,
+                    status=status,
+                    **r,
+                )
+            )
+
             if r["source"] == "tip":
                 tip_total += 1
             else:
                 suggestion_total += 1
+
     overview = None
     if provider.name != "mock" and overview_files:
         provider.last_error = None
@@ -138,6 +219,7 @@ def _run(db: Session, version_id: int, zip_path: Path) -> None:
         if provider.last_error:
             ai_failures += 1
             ai_error = ai_error or provider.last_error
+
     version.stats = {
         **version.stats,
         "suggestions": suggestion_total,

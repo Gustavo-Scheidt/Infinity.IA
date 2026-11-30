@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 from pydantic import ValidationError
 
@@ -7,6 +8,21 @@ from app.core.config import settings
 from app.services.ai.base import AIProvider, AISuggestion, ProjectOverview
 
 log = logging.getLogger(__name__)
+
+SECRET_ASSIGNMENT_RE = re.compile(
+    r"""(?i)(\b(?:api[_-]?key|secret|token|password|passwd|client_secret)\b\s*[:=]\s*)(["']?)([^\s"'`,;]{8,})"""
+)
+BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+KNOWN_TOKEN_RE = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,})\b"
+)
+
+
+def redact_secrets(content: str) -> str:
+    content = SECRET_ASSIGNMENT_RE.sub(r"\1\2[REDACTED]\2", content)
+    content = BEARER_RE.sub("Bearer [REDACTED]", content)
+    return KNOWN_TOKEN_RE.sub("[REDACTED]", content)
+
 
 SYSTEM_PROMPT = """Você é um revisor de código sênior. Analise UM arquivo e devolva recomendações úteis.
 Responda SOMENTE JSON: {"suggestions":[{"category":"bug|security|quality|performance|style",
@@ -45,7 +61,10 @@ class OpenAIProvider(AIProvider):
         self.client = OpenAI(**kwargs)
 
     def review_file(self, path, language, content, static_titles) -> list[AISuggestion]:
-        numbered = "\n".join(f"{i}: {line}" for i, line in enumerate(content.splitlines(), 1))
+        safe_content = redact_secrets(content)
+        numbered = "\n".join(
+            f"{i}: {line}" for i, line in enumerate(safe_content.splitlines(), 1)
+        )
         user = (
             f"Arquivo: {path} ({language})\n"
             f"Já detectado pela análise estática: {static_titles or 'nada'}\n\n"
@@ -57,8 +76,10 @@ class OpenAIProvider(AIProvider):
                 model=settings.OPENAI_MODEL,
                 temperature=0.1,
                 response_format={"type": "json_object"},
-                messages=[{"role": "system", "content": SYSTEM_PROMPT},
-                          {"role": "user", "content": user}],
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user},
+                ],
             )
             data = json.loads(resp.choices[0].message.content or "{}")
             suggestions = data.get("suggestions", [])
@@ -68,7 +89,12 @@ class OpenAIProvider(AIProvider):
             if not isinstance(tips, list):
                 tips = []
             items = suggestions[:8] + [
-                {**tip, "kind": tip.get("kind", "improvement"), "original": None, "replacement": None}
+                {
+                    **tip,
+                    "kind": tip.get("kind", "improvement"),
+                    "original": None,
+                    "replacement": None,
+                }
                 for tip in tips[:3]
                 if isinstance(tip, dict)
             ]
@@ -76,6 +102,7 @@ class OpenAIProvider(AIProvider):
             log.warning("IA falhou em %s: %s", path, e)
             self.last_error = f"{type(e).__name__}: {str(e)[:200]}"
             return []
+
         out: list[AISuggestion] = []
         for item in items:
             try:
@@ -88,22 +115,29 @@ class OpenAIProvider(AIProvider):
         selected = files[:8]
         chunks = []
         for file in selected:
-            content = file["content"]
+            content = redact_secrets(file["content"])
             if len(content) > 2600:
-                content = content[:2000] + "\n... trecho intermediário omitido ...\n" + content[-500:]
+                content = (
+                    content[:2000]
+                    + "\n... trecho intermediário omitido ...\n"
+                    + content[-500:]
+                )
             static_findings = file.get("static_findings", "") or "nenhum"
             chunks.append(
                 f"### {file['path']} ({file['language']})\n"
                 f"Achados estáticos: {static_findings}\n<arquivo>\n{content}\n</arquivo>"
             )
+
         user = "Arquivos analisados (trechos):\n\n" + "\n\n".join(chunks)
         try:
             resp = self.client.chat.completions.create(
                 model=settings.OPENAI_MODEL,
                 temperature=0.1,
                 response_format={"type": "json_object"},
-                messages=[{"role": "system", "content": OVERVIEW_PROMPT},
-                          {"role": "user", "content": user}],
+                messages=[
+                    {"role": "system", "content": OVERVIEW_PROMPT},
+                    {"role": "user", "content": user},
+                ],
             )
             data = json.loads(resp.choices[0].message.content or "{}")
             overview = ProjectOverview(**data)
