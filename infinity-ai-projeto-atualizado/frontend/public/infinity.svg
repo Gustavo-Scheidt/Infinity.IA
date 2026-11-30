@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100" role="img" aria-label="Infinity AI">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/><stop offset="0.5" stop-color="#2f80ff"/><stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <path id="p" d="M30 50C30 20 70 20 100 50C130 80 170 80 170 50C170 20 130 20 100 50C70 80 30 80 30 50Z" fill="none" stroke="url(#g)" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M30 50C30 20 70 20 100 50C130 80 170 80 170 50C170 20 130 20 100 50C70 80 30 80 30 50Z" pathLength="100" fill="none" stroke="#bfeaff" stroke-width="5" stroke-linecap="round" stroke-dasharray="14 86" filter="url(#glow)">
+    <animate attributeName="stroke-dashoffset" from="0" to="-100" dur="3.2s" repeatCount="indefinite"/>
+  </path>
+  <path d="M30 50C30 20 70 20 100 50C130 80 170 80 170 50C170 20 130 20 100 50C70 80 30 80 30 50Z" pathLength="100" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-dasharray="8 92">
+    <animate attributeName="stroke-dashoffset" from="0" to="-100" dur="3.2s" repeatCount="indefinite"/>
+  </path>
+</svg>

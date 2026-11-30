@@ -1,0 +1,3 @@
+services:
+  # Serviços como PostgreSQL e Redis serão adicionados nas próximas etapas.
+  # A primeira versão do backend funciona sem esses serviços.

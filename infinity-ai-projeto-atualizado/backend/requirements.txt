@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+python-multipart
+sqlalchemy
+openai
+pytest
+httpx
+ruff
+# Fase 2: psycopg[binary], alembic, redis, celery
