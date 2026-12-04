@@ -20,6 +20,7 @@ export interface Version {
     ai_model?: string | null;
     ai_failures?: number;
     ai_error?: string | null;
+    overview_status?: "ready" | "disabled" | "no_files" | "empty" | "failed";
     overview?: ProjectOverview | null;
   };
   created_at: string;

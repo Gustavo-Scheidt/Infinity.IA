@@ -107,7 +107,7 @@ def _run(db: Session, version_id: int, zip_path: Path) -> None:
     ai_budget = settings.AI_MAX_FILES_PER_VERSION
     suggestion_total = 0
     tip_total = 0
-    overview_files: list[dict[str, str]] = []
+    static_findings_by_path: dict[str, str] = {}
 
     for f in to_check:
         if f.size > settings.MAX_ANALYZE_FILE_KB * 1024:
@@ -118,14 +118,7 @@ def _run(db: Session, version_id: int, zip_path: Path) -> None:
             continue
 
         found = static_analyzer.analyze(f.path, f.language, content)
-        overview_files.append(
-            {
-                "path": f.path,
-                "language": f.language,
-                "content": content,
-                "static_findings": "; ".join(item.title for item in found),
-            }
-        )
+        static_findings_by_path[f.path] = "; ".join(item.title for item in found)
 
         rows = [
             dict(
@@ -223,12 +216,45 @@ def _run(db: Session, version_id: int, zip_path: Path) -> None:
                 suggestion_total += 1
 
     overview = None
-    if provider.name != "mock" and overview_files:
-        provider.last_error = None
-        overview = provider.summarize_project(overview_files).model_dump()
-        if provider.last_error:
-            ai_failures += 1
-            ai_error = ai_error or provider.last_error
+    overview_status = "disabled" if provider.name == "mock" else "no_files"
+    if provider.name != "mock":
+        eligible = [
+            f for f in files
+            if f.language in CODE_LANGS and f.size <= settings.MAX_ANALYZE_FILE_KB * 1024
+        ]
+
+        def overview_priority(f) -> tuple[int, int, int, int, str]:
+            name = Path(f.path).name.lower()
+            is_entry = int(name.startswith(("main.", "app.", "index.", "server.")))
+            has_findings = int(f.path in static_findings_by_path and bool(static_findings_by_path[f.path]))
+            is_changed = int(diff["changes"][f.path] != "unchanged")
+            return (-has_findings, -is_entry, -is_changed, -f.size, f.path)
+
+        overview_files = []
+        for f in sorted(eligible, key=overview_priority)[:8]:
+            content = read_text(dest / f.path)
+            if content is not None:
+                overview_files.append(
+                    {
+                        "path": f.path,
+                        "language": f.language,
+                        "content": content,
+                        "static_findings": static_findings_by_path.get(f.path, ""),
+                    }
+                )
+
+        if overview_files:
+            provider.last_error = None
+            result = provider.summarize_project(overview_files)
+            overview = result.model_dump()
+            if provider.last_error:
+                ai_failures += 1
+                ai_error = ai_error or provider.last_error
+                overview_status = "failed"
+            elif result.summary.strip() or result.problems or result.recommendations:
+                overview_status = "ready"
+            else:
+                overview_status = "empty"
 
     version.stats = {
         **version.stats,
@@ -239,6 +265,7 @@ def _run(db: Session, version_id: int, zip_path: Path) -> None:
         "ai_failures": ai_failures,
         "ai_error": ai_error,
         "overview": overview,
+        "overview_status": overview_status,
     }
     version.status = "ready"
     db.commit()

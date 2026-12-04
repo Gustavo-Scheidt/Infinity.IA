@@ -41,6 +41,9 @@ export function VersionView({ id, embedded = false }: { id: number; embedded?: b
   const reviewSuggestions = sugs?.filter((s) => s.source !== "tip");
   const tips = sugs?.filter((s) => s.source === "tip") ?? [];
   const overview = version?.stats.overview;
+  const overviewHasContent = Boolean(
+    overview?.summary || overview?.problems.length || overview?.recommendations.length,
+  );
   const adviceCount = tips.length + (overview?.recommendations.length ?? 0);
 
   const counts = useMemo(() => {
@@ -141,8 +144,16 @@ export function VersionView({ id, embedded = false }: { id: number; embedded?: b
                       <header><h3>Resumo do código</h3><span className="badge">{overview.files_reviewed} arquivo(s) analisado(s)</span></header>
                       <p>{overview.summary}</p>
                     </section>
-                  ) : version.stats.ai_provider !== "mock" && tips.length === 0 ? (
-                    <p className="muted">Não há resumo disponível. Verifique se o ZIP contém arquivos de código suportados com menos de 200 KB.</p>
+                  ) : version.stats.ai_provider !== "mock" && !overviewHasContent ? (
+                    <p className="muted">
+                      {version.stats.overview_status === "failed"
+                        ? "A IA não conseguiu gerar o resumo. Confira os detalhes da falha acima e tente novamente."
+                        : version.stats.overview_status === "empty"
+                          ? "A IA não retornou conteúdo para o resumo desta versão."
+                          : version.stats.overview_status === "no_files"
+                            ? "Não foram encontrados arquivos de código legíveis e suportados com até 200 KB para resumir."
+                            : "Não há resumo disponível para esta versão."}
+                    </p>
                   ) : null}
                   {overview?.problems.length ? (
                     <section className="card overview-card">
@@ -162,7 +173,7 @@ export function VersionView({ id, embedded = false }: { id: number; embedded?: b
                       </article>)}
                     </section>
                   ) : null}
-                  {tips.length === 0 && !overview?.summary ? null : tipsByFile.map(([file, items]) => (
+                  {tips.length === 0 && !overviewHasContent ? null : tipsByFile.map(([file, items]) => (
                 <section key={file} className="filegroup">
                   <h4 className="mono">{file}</h4>
                   {items.map((tip) => <article className="card tip-card" key={tip.id}>
@@ -177,7 +188,7 @@ export function VersionView({ id, embedded = false }: { id: number; embedded?: b
                   </article>)}
                 </section>
                   ))}
-                  {tips.length === 0 && !overview?.recommendations.length && overview?.summary && (
+                  {tips.length === 0 && !overview?.recommendations.length && overviewHasContent && (
                     <p className="muted">Não há dicas adicionais além do resumo e das recomendações acima.</p>
                   )}
                 </>
