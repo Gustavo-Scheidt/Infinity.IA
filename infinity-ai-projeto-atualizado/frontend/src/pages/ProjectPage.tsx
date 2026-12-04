@@ -47,8 +47,13 @@ export function ProjectPage() {
 
   const remove = async () => {
     if (!confirm("Excluir este projeto e todas as versões?")) return;
-    await api.deleteProject(id);
-    nav("/");
+    setErr("");
+    try {
+      await api.deleteProject(id);
+      nav("/");
+    } catch (e) {
+      setErr((e as Error).message);
+    }
   };
 
   return (

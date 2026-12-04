@@ -14,6 +14,7 @@ IGNORED_DIRS = {
 }
 SECRET_NAMES = {".env", "id_rsa", "id_dsa", "id_ed25519", "credentials.json", "secrets.json",
                 ".npmrc", ".pypirc", ".netrc"}
+SECRET_TEMPLATE_NAMES = {".env.example", ".env.sample", ".env.template"}
 SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
 LANGUAGES = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript", ".ts": "typescript",
@@ -41,6 +42,8 @@ class ExtractedFile:
 def is_secret(path: str) -> bool:
     p = PurePosixPath(path)
     name = p.name.lower()
+    if name in SECRET_TEMPLATE_NAMES:
+        return False
     return (
         name in SECRET_NAMES
         or name.startswith(".env.")
@@ -90,23 +93,26 @@ def safe_extract(zip_path: Path, dest: Path) -> list[ExtractedFile]:
         if sum(i.file_size for i in infos) > max_total:
             raise UploadError(f"ZIP excede {settings.MAX_UNCOMPRESSED_MB} MB descompactado.")
 
-        # Se tudo está dentro de uma única pasta raiz, remove esse prefixo.
-        tops = {PurePosixPath(i.filename.replace("\\", "/")).parts[0] for i in infos if i.filename}
-        strip = len(tops) == 1 and all(
-            len(PurePosixPath(i.filename.replace("\\", "/")).parts) > 1 for i in infos
-        )
-
-        out: list[ExtractedFile] = []
-        written = 0
+        valid_entries: list[tuple[zipfile.ZipInfo, str]] = []
         for info in infos:
             mode = info.external_attr >> 16
             if stat.S_ISLNK(mode):
                 continue  # symlinks nunca são extraídos
-            if info.compress_size and info.file_size / info.compress_size > settings.MAX_COMPRESSION_RATIO:
+            if (info.compress_size == 0 and info.file_size > 0) or (
+                info.compress_size and info.file_size / info.compress_size > settings.MAX_COMPRESSION_RATIO
+            ):
                 raise UploadError("Razão de compressão suspeita (possível zip bomb).")
             rel = _clean_name(info.filename)
-            if rel is None:
-                continue
+            if rel is not None:
+                valid_entries.append((info, rel))
+
+        # Se tudo (após ignorar __MACOSX/pastas ignoradas) está dentro de uma única pasta raiz, remove esse prefixo.
+        tops = {PurePosixPath(rel).parts[0] for _, rel in valid_entries if rel}
+        strip = len(tops) == 1 and all(len(PurePosixPath(rel).parts) > 1 for _, rel in valid_entries)
+
+        out: list[ExtractedFile] = []
+        written = 0
+        for info, rel in valid_entries:
             if strip:
                 rel = str(PurePosixPath(*PurePosixPath(rel).parts[1:]))
                 if not rel or rel == ".":
@@ -117,12 +123,17 @@ def safe_extract(zip_path: Path, dest: Path) -> list[ExtractedFile]:
             if root not in target.parents:
                 raise UploadError(f"Caminho inválido no ZIP: {info.filename}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            data = zf.read(info)
-            written += len(data)
-            if written > max_total:
-                raise UploadError("Limite de tamanho descompactado excedido.")
-            target.write_bytes(data)
-            out.append(ExtractedFile(rel, sha256_bytes(data), len(data), language_of(rel)))
+            digest = hashlib.sha256()
+            size = 0
+            with zf.open(info) as src, target.open("wb") as dst:
+                while chunk := src.read(65536):
+                    written += len(chunk)
+                    if written > max_total:
+                        raise UploadError("Limite de tamanho descompactado excedido.")
+                    size += len(chunk)
+                    digest.update(chunk)
+                    dst.write(chunk)
+            out.append(ExtractedFile(rel, digest.hexdigest(), size, language_of(rel)))
     return sorted(out, key=lambda f: f.path)
 
 

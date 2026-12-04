@@ -2,15 +2,32 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import update
 
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.db.session import init_db
+from app.db.models import Version
+from app.db.session import SessionLocal, init_db
+
+
+def _recover_interrupted_jobs() -> None:
+    """Marca versões interrompidas por reinício como failed e remove ZIPs temporários órfãos."""
+    with SessionLocal() as db:
+        db.execute(
+            update(Version)
+            .where(Version.status.in_(("uploaded", "extracting", "analyzing")))
+            .values(status="failed", error="Análise interrompida por reinício do servidor.")
+        )
+        db.commit()
+    if settings.STORAGE_DIR.exists():
+        for orphan in settings.STORAGE_DIR.glob("tmp*.zip"):
+            orphan.unlink(missing_ok=True)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    _recover_interrupted_jobs()
     yield
 
 

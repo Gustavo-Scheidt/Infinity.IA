@@ -44,6 +44,8 @@ def _fail(db: Session, version_id: int, msg: str) -> None:
 
 def _run(db: Session, version_id: int, zip_path: Path) -> None:
     version = db.get(Version, version_id)
+    if not version:
+        return
     version.status = "extracting"
     db.commit()
 
@@ -157,7 +159,15 @@ def _run(db: Session, version_id: int, zip_path: Path) -> None:
             for a in ai_items:
                 # Dicas são consultivas; patches só entram quando o trecho é exato e único.
                 orig, repl = a.original, a.replacement
-                if a.kind != "fix" or orig is None or content.count(orig) != 1:
+                if a.kind == "fix" and orig is not None and repl is not None:
+                    if content.count(orig) != 1 and "\r\n" in content and "\r\n" not in orig:
+                        crlf_orig = orig.replace("\n", "\r\n")
+                        if content.count(crlf_orig) == 1:
+                            orig = crlf_orig
+                            repl = repl.replace("\n", "\r\n")
+                    if content.count(orig) != 1:
+                        orig = repl = None
+                else:
                     orig = repl = None
 
                 rows.append(

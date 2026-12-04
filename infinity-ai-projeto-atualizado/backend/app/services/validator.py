@@ -15,7 +15,7 @@ from app.core.config import settings
 from app.db.models import Suggestion, ValidationRun, Version
 from app.services import static_analyzer
 from app.services.patch import apply_many
-from app.services.storage import read_text, version_dir
+from app.services.storage import CODE_LANGS, read_text, version_dir
 
 
 def approval_digest(items: list[Suggestion]) -> str:
@@ -29,7 +29,11 @@ def project_digest(root: Path) -> str:
     digest = hashlib.sha256()
     for path in sorted(item for item in root.rglob("*") if item.is_file()):
         digest.update(path.relative_to(root).as_posix().encode())
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+        file_digest = hashlib.sha256()
+        with path.open("rb") as fh:
+            while chunk := fh.read(65536):
+                file_digest.update(chunk)
+        digest.update(file_digest.digest())
     return digest.hexdigest()
 
 
@@ -96,6 +100,7 @@ def validate_version(db: Session, version: Version) -> ValidationRun:
         syntax_issues: list[dict] = []
         security_issues: list[dict] = []
         analyzed: list[str] = []
+        file_langs = {file.path: file.language for file in version.files}
         for path in sorted(item for item in work.rglob("*") if item.is_file()):
             rel = path.relative_to(work).as_posix()
             content = read_text(path)
@@ -110,11 +115,12 @@ def validate_version(db: Session, version: Version) -> ValidationRun:
             except (SyntaxError, json.JSONDecodeError) as exc:
                 syntax_issues.append({"file": rel, "message": str(exc)})
 
-            language = next((file.language for file in version.files if file.path == rel), "text")
-            for issue in static_analyzer.analyze(rel, language, content):
-                if issue.category == "security":
-                    security_issues.append({"file": rel, "title": issue.title, "severity": issue.severity,
-                                            "message": issue.explanation, "line": issue.line_start})
+            language = file_langs.get(rel, "text")
+            if language in CODE_LANGS:
+                for issue in static_analyzer.analyze(rel, language, content):
+                    if issue.category == "security":
+                        security_issues.append({"file": rel, "title": issue.title, "severity": issue.severity,
+                                                "message": issue.explanation, "line": issue.line_start})
 
         checks.append({"name": "Sintaxe (Python/JSON)", "status": "failed" if syntax_issues else "passed",
                        "message": f"{len(syntax_issues)} erro(s) de sintaxe." if syntax_issues

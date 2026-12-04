@@ -88,7 +88,7 @@ exit /b 1
 :backend_setup_failed
 popd
 echo.
-echo [ERRO] Nao foi possivel preparar o backend. Confira Python e as dependencias.
+echo [ERRO] Não foi possível preparar o backend Confira Python e as dependencias.
 echo Se um ambiente antigo foi encontrado, ele foi preservado como .venv-backup-...
 echo.
 pause

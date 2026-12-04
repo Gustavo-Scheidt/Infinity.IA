@@ -19,6 +19,7 @@ const TABS: [Filter, string][] = [
 export function VersionView({ id, embedded = false }: { id: number; embedded?: boolean }) {
   const [view, setView] = useState<View>("score");
   const [filter, setFilter] = useState<Filter>("pending");
+  const [actionErr, setActionErr] = useState("");
   const { data: version } = usePolling(() => api.getVersion(id), (v) => isProcessing(v.status), [id]);
   const ready = version?.status === "ready";
   const { data: sugs, setData: setSugs, refresh } = usePolling(
@@ -28,8 +29,13 @@ export function VersionView({ id, embedded = false }: { id: number; embedded?: b
   );
 
   const decide = async (sid: number, action: "approve" | "reject" | "reset") => {
-    const updated = await api.decide(sid, action);
-    setSugs((cur) => cur?.map((s) => (s.id === sid ? updated : s)) ?? cur);
+    setActionErr("");
+    try {
+      const updated = await api.decide(sid, action);
+      setSugs((cur) => cur?.map((s) => (s.id === sid ? updated : s)) ?? cur);
+    } catch (e) {
+      setActionErr((e as Error).message);
+    }
   };
 
   const reviewSuggestions = sugs?.filter((s) => s.source !== "tip");
@@ -84,6 +90,7 @@ export function VersionView({ id, embedded = false }: { id: number; embedded?: b
         <div className="center"><InfinityLogo size={72} mode="busy" /><p className="muted">A IA está analisando esta versão…</p></div>
       )}
       {version.status === "failed" && <p className="error">{version.error}</p>}
+      {actionErr && <p className="error">{actionErr}</p>}
       {ready && !!version.stats.ai_failures && (
         <div className="card warn">
           <strong>A IA falhou em {version.stats.ai_failures} chamada(s).</strong>

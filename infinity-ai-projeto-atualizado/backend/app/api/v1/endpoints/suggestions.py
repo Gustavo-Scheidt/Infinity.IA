@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import update
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.db.models import Suggestion, ValidationRun

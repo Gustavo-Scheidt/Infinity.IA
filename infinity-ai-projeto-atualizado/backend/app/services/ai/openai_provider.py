@@ -55,7 +55,7 @@ class OpenAIProvider(AIProvider):
     def __init__(self) -> None:
         from openai import OpenAI
 
-        kwargs = {"api_key": settings.OPENAI_API_KEY}
+        kwargs = {"api_key": settings.OPENAI_API_KEY, "timeout": 45.0, "max_retries": 2}
         if settings.OPENAI_BASE_URL:
             kwargs["base_url"] = settings.OPENAI_BASE_URL
         self.client = OpenAI(**kwargs)
@@ -112,7 +112,13 @@ class OpenAIProvider(AIProvider):
         return out
 
     def summarize_project(self, files: list[dict[str, str]]) -> ProjectOverview:
-        selected = files[:8]
+        def _priority(f: dict[str, str]) -> tuple[int, int, int]:
+            name = f["path"].rsplit("/", 1)[-1].lower()
+            is_entry = int(name.startswith(("main.", "app.", "index.", "server.")))
+            has_findings = int(bool(f.get("static_findings")))
+            return (-has_findings, -is_entry, -len(f["content"]))
+
+        selected = sorted(files, key=_priority)[:8]
         chunks = []
         for file in selected:
             content = redact_secrets(file["content"])
